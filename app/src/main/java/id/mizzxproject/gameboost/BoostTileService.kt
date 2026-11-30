@@ -15,10 +15,6 @@ class BoostTileService : TileService() {
 
     override fun onClick() {
         val ctx = applicationContext
-        if (!License.isValid(ctx)) {
-            setTile(Tile.STATE_INACTIVE, "Boost", "Login dulu di app")
-            return
-        }
         setTile(Tile.STATE_ACTIVE, "Memproses...", "")
         Thread {
             val result = try {

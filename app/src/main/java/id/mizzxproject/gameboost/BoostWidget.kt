@@ -37,10 +37,6 @@ class BoostWidget : AppWidgetProvider() {
         if (intent.action != ACTION) return
         val mgr = AppWidgetManager.getInstance(ctx)
         val ids = mgr.getAppWidgetIds(ComponentName(ctx, BoostWidget::class.java))
-        if (!License.isValid(ctx)) {
-            render(ctx, mgr, ids, "Boost", "Login dulu di app")
-            return
-        }
         render(ctx, mgr, ids, "Memproses...", "")
         val pending = goAsync()
         Thread {

@@ -49,14 +49,16 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val s = Store(this)
-        statsOn = s.ovStats
-        fpsOn = s.ovFps
-        if (!License.isPro(this) || !Settings.canDrawOverlays(this) || !(statsOn || fpsOn || s.crosshair)) {
+        val t = License.tier(this)
+        statsOn = s.ovStats && t.has(Feature.OVERLAY_STATS)
+        fpsOn = s.ovFps && t.has(Feature.OVERLAY_FPS)
+        val crossOn = s.crosshair && t.has(Feature.CROSSHAIR)
+        if (!Settings.canDrawOverlays(this) || !(statsOn || fpsOn || crossOn)) {
             stopSelf()
             return START_NOT_STICKY
         }
         setupText(statsOn || fpsOn)
-        setupCross(s.crosshair, s)
+        setupCross(crossOn, s)
         handler.removeCallbacks(tick)
         handler.post(tick)
         Choreographer.getInstance().removeFrameCallback(frameCb)

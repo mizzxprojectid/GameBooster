@@ -39,32 +39,36 @@ class MainActivity : ComponentActivity() {
         val crash = getSharedPreferences("crash", MODE_PRIVATE)
         val trace = crash.getString("trace", null)
         val st0 = Store(this)
-        Pal.apply(st0.accentIdx, st0.amoled)
+        applyTheme(st0)
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize(), color = Pal.bg) {
                     var lic by remember { mutableStateOf(License.current(this@MainActivity)) }
-                    val l = lic
-                    when {
-                        trace != null -> CrashScreen(trace) { crash.edit().clear().apply(); recreate() }
-                        l is License.Result.Ok -> {
-                            Access.pro = l.pro
-                            App(
-                                lic = l,
-                                onLogout = {
-                                    License.logout(this@MainActivity)
-                                    Svc.syncWatcher(this@MainActivity, st0)
-                                    Svc.syncOverlay(this@MainActivity, st0)
-                                    lic = null
-                                }
-                            )
-                        }
-                        else -> LoginScreen { lic = License.current(this@MainActivity) }
+                    fun refresh() {
+                        lic = License.current(this@MainActivity)
+                        applyTheme(st0)
+                        Svc.syncWatcher(this@MainActivity, st0)
+                        Svc.syncOverlay(this@MainActivity, st0)
+                    }
+                    if (trace != null) {
+                        CrashScreen(trace) { crash.edit().clear().apply(); recreate() }
+                    } else {
+                        // Basic gratis: app langsung terbuka tanpa key.
+                        App(
+                            lic = lic,
+                            onLicenseChanged = { refresh() },
+                            onLogout = { License.logout(this@MainActivity); refresh() }
+                        )
                     }
                 }
             }
         }
     }
+}
+
+/** Tema kustom hanya untuk paket yang membukanya; selain itu pakai tema bawaan. */
+private fun ComponentActivity.applyTheme(st: Store) {
+    if (License.tier(this).has(Feature.THEMES)) Pal.apply(st.accentIdx, st.amoled) else Pal.apply(0, false)
 }
 
 @Composable
@@ -81,7 +85,10 @@ fun CrashScreen(trace: String, onRetry: () -> Unit) {
 }
 
 @Composable
-fun App(lic: License.Result.Ok, onLogout: () -> Unit) {
+fun App(lic: License.Result?, onLicenseChanged: () -> Unit, onLogout: () -> Unit) {
+    val okLic = lic as? License.Result.Ok
+    val tier = okLic?.tier ?: Tier.BASIC
+    var upsell by remember { mutableStateOf<Feature?>(null) }
     val ctx = LocalContext.current
     val store = remember { Store(ctx) }
     var tab by remember { mutableIntStateOf(0) }
@@ -96,7 +103,8 @@ fun App(lic: License.Result.Ok, onLogout: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { tele.push(ctx); delay(1000) } }
     var wizard by remember { mutableStateOf(!store.onboarded) }
     LaunchedEffect(Unit) { Svc.syncWatcher(ctx, store) }
-    val titles = listOf("Beranda", "Telemetri", "Boost", "Display", "Konsol", "Game", "Aplikasi", "Riwayat", "Pengaturan")
+    val titles = listOf("Beranda", "Telemetri", "Boost", "Display", "Konsol", "Game", "Aplikasi", "Riwayat", "Paket", "Pengaturan")
+    val plansTab = 8
 
     if (wizard) {
         OnboardingScreen { store.onboarded = true; wizard = false }
@@ -113,7 +121,10 @@ fun App(lic: License.Result.Ok, onLogout: () -> Unit) {
                 Spacer(Modifier.width(10.dp))
                 Text("Performance Control", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                 Spacer(Modifier.weight(1f))
-                Text("mizzxproject.id", color = Pal.muted, fontSize = 12.sp)
+                Text(
+                    tier.label.uppercase(), color = Pal.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { tab = plansTab }
+                )
             }
             Row(
                 Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
@@ -147,22 +158,33 @@ fun App(lic: License.Result.Ok, onLogout: () -> Unit) {
                 0 -> DashTab(store)
                 1 -> TeleTab(tele)
                 2 -> BoostTab(store, apps, favs, selected) { selected = it }
-                3 -> DisplayTab()
-                4 -> if (Access.pro) ConsoleTab(store) else ProLock("Konsol")
-                5 -> GameTab(store, apps, favs, autos, onToggle = { pkg ->
-                    store.toggleGame(pkg)
-                    favs = store.games
-                    autos = store.autoGames
-                    if (pkg !in favs && selected == pkg) selected = null
+                3 -> DisplayTab(tier) { upsell = it }
+                4 -> ConsoleTab(store, tier) { upsell = it }
+                5 -> GameTab(store, apps, favs, autos, tier, onUpsell = { upsell = it }, onToggle = { pkg ->
+                    if (pkg !in favs && !tier.has(Feature.UNLIMITED_GAMES) && favs.size >= Plans.BASIC_MAX_GAMES) {
+                        upsell = Feature.UNLIMITED_GAMES
+                    } else {
+                        store.toggleGame(pkg)
+                        favs = store.games
+                        autos = store.autoGames
+                        if (pkg !in favs && selected == pkg) selected = null
+                    }
                 }, onAuto = { pkg ->
-                    store.toggleAuto(pkg)
-                    autos = store.autoGames
+                    if (pkg !in autos && !tier.has(Feature.AUTO_MODE)) upsell = Feature.AUTO_MODE
+                    else {
+                        store.toggleAuto(pkg)
+                        autos = store.autoGames
+                    }
                 })
                 6 -> AppsTab(apps)
-                7 -> HistoryTab(store, apps)
-                else -> InfoTab(store, lic, { wizard = true }, onLogout)
+                7 -> HistoryTab(store, apps, tier) { upsell = it }
+                8 -> PlansTab(tier, okLic, (lic as? License.Result.Fail)?.reason, onLicenseChanged)
+                else -> InfoTab(store, okLic, tier, { wizard = true }, { tab = plansTab }, { upsell = it }, onLogout)
             }
         }
+    }
+    upsell?.let { f ->
+        UpsellDialog(f, onPlans = { upsell = null; tab = plansTab }, onDismiss = { upsell = null })
     }
 }
 
@@ -388,14 +410,16 @@ fun BoostTab(
 // ---------------------------------------------------------------- GAME
 @Composable
 fun GameTab(
-    store: Store, apps: List<AppItem>, favs: Set<String>, autos: Set<String>,
-    onToggle: (String) -> Unit, onAuto: (String) -> Unit
+    store: Store, apps: List<AppItem>, favs: Set<String>, autos: Set<String>, tier: Tier,
+    onUpsell: (Feature) -> Unit, onToggle: (String) -> Unit, onAuto: (String) -> Unit
 ) {
     var q by remember { mutableStateOf("") }
     var profileFor by remember { mutableStateOf<AppItem?>(null) }
-    var locked by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Game", style = MaterialTheme.typography.headlineMedium)
+        if (!tier.has(Feature.UNLIMITED_GAMES)) {
+            Hint("Basic: ${favs.size}/${Plans.BASIC_MAX_GAMES} game favorit. Upgrade ke Pro untuk tanpa batas.")
+        }
         Hint("Centang untuk favorit (dicatat di Riwayat). Aktifkan 'Auto' agar mode gaming otomatis jalan saat game dibuka. Ketuk 'Profil' untuk pengaturan per game.")
         SearchField(q) { q = it }
         LazyColumn {
@@ -407,7 +431,7 @@ fun GameTab(
                     )
                     Text(a.label, Modifier.weight(1f))
                     if (a.pkg in favs) {
-                        TextButton(onClick = { if (Access.pro) profileFor = a else locked = true }) {
+                        TextButton(onClick = { if (tier.has(Feature.GAME_PROFILE)) profileFor = a else onUpsell(Feature.GAME_PROFILE) }) {
                             Text("Profil", color = Pal.accent, fontSize = 12.sp)
                         }
                         Text("Auto", fontSize = 12.sp, color = Pal.muted)
@@ -419,13 +443,6 @@ fun GameTab(
         }
     }
     profileFor?.let { ProfileDialog(it, store) { profileFor = null } }
-    if (locked) AlertDialog(
-        onDismissRequest = { locked = false },
-        containerColor = Pal.surface,
-        title = { Text("Fitur Pro") },
-        text = { Text("Profil per game khusus lisensi Pro.") },
-        confirmButton = { TextButton(onClick = { locked = false }) { Text("OK", color = Pal.accent) } }
-    )
 }
 
 // ---------------------------------------------------------------- APLIKASI
@@ -473,7 +490,10 @@ fun SearchField(value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-fun InfoTab(store: Store, lic: License.Result.Ok, onOpenWizard: () -> Unit, onLogout: () -> Unit) {
+fun InfoTab(
+    store: Store, lic: License.Result.Ok?, tier: Tier, onOpenWizard: () -> Unit,
+    onPlans: () -> Unit, onUpsell: (Feature) -> Unit, onLogout: () -> Unit
+) {
     val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     var accent by remember { mutableIntStateOf(store.accentIdx) }
@@ -494,22 +514,23 @@ fun InfoTab(store: Store, lic: License.Result.Ok, onOpenWizard: () -> Unit, onLo
                 Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Pal.accent))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    "Aktif · ${if (lic.pro) "Pro" else "Basic"} · ${License.expiryText(lic.expiryDay)}",
+                    if (lic == null) "Basic · Gratis" else "${tier.label} · ${License.expiryText(lic.expiryDay)}",
                     fontWeight = FontWeight.Medium
                 )
             }
             Hint("ID perangkat: ${License.deviceId(ctx)}")
-            if (!lic.pro && Config.contactReady()) {
-                GhostButton("Upgrade ke Pro", Modifier.fillMaxWidth()) { Config.openContact(ctx, License.deviceId(ctx)) }
-            }
+            if (tier != Tier.LIFETIME) GhostButton("Lihat paket & upgrade", Modifier.fillMaxWidth()) { onPlans() }
         }
 
         Panel {
             Text("TAMPILAN", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
             Spacer(Modifier.height(4.dp))
-            AccentPicker(accent) { accent = it; store.accentIdx = it; Pal.apply(it, amoled) }
+            AccentPicker(accent) {
+                if (it != 0 && !tier.has(Feature.THEMES)) onUpsell(Feature.THEMES)
+                else { accent = it; store.accentIdx = it; Pal.apply(it, amoled && tier.has(Feature.THEMES)) }
+            }
             Spacer(Modifier.height(6.dp))
-            ToggleRow("Mode AMOLED (hitam pekat)", amoled) {
+            GatedToggle("Mode AMOLED (hitam pekat)", Feature.THEMES, tier, amoled, onUpsell) {
                 amoled = it; store.amoled = it; Pal.apply(accent, it)
             }
         }
@@ -534,7 +555,7 @@ fun InfoTab(store: Store, lic: License.Result.Ok, onOpenWizard: () -> Unit, onLo
         }
         Panel {
             Text("TENTANG", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
-            Text("mizzxproject.id Performance Control v3.2")
+            Text("mizzxproject.id Performance Control Edition v3.3")
             Text("Developer: mizzxproject.id")
             Hint(
                 "Tips: tambahkan tombol Boost di panel Quick Settings (edit panel, cari 'Boost') " +
@@ -544,14 +565,14 @@ fun InfoTab(store: Store, lic: License.Result.Ok, onOpenWizard: () -> Unit, onLo
                     "bekerja lewat pembersihan proses, Jangan Ganggu, kecerahan, dan monitor sistem."
             )
         }
-        GhostButton("Keluar (hapus lisensi dari HP ini)", Modifier.fillMaxWidth()) { confirm = true }
+        if (lic != null) GhostButton("Hapus lisensi dari HP ini", Modifier.fillMaxWidth()) { confirm = true }
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         containerColor = Pal.surface,
-        title = { Text("Keluar?") },
-        text = { Text("Key akan dihapus dari HP ini. Kamu perlu memasukkan key lagi untuk masuk.") },
-        confirmButton = { TextButton(onClick = { confirm = false; onLogout() }) { Text("Keluar", color = Pal.danger) } },
+        title = { Text("Hapus lisensi?") },
+        text = { Text("Key akan dihapus dari HP ini dan app kembali ke paket Basic. Masukkan key lagi untuk mengaktifkan paket berbayar.") },
+        confirmButton = { TextButton(onClick = { confirm = false; onLogout() }) { Text("Hapus", color = Pal.danger) } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Batal", color = Pal.muted) } }
     )
 }

@@ -109,7 +109,8 @@ private fun fmtDur(sec: Int): String =
     if (sec >= 3600) "${sec / 3600} j ${(sec % 3600) / 60} m" else "${sec / 60} menit"
 
 @Composable
-fun HistoryTab(store: Store, apps: List<AppItem>) {
+fun HistoryTab(store: Store, apps: List<AppItem>, tier: Tier, onUpsell: (Feature) -> Unit) {
+    val full = tier.has(Feature.FULL_HISTORY)
     var list by remember { mutableStateOf(store.sessions()) }
     val labels = remember(apps) { apps.associate { it.pkg to it.label } }
     val dayMs = 86_400_000L
@@ -162,6 +163,24 @@ fun HistoryTab(store: Store, apps: List<AppItem>) {
             Text("Baterai terpakai: ${week.sumOf { it.battUsed }}%")
         }
 
+        if (full) {
+            val perGame = list.groupBy { it.pkg }.map { (k, v) -> k to v.sumOf { it.durSec } }
+                .sortedByDescending { it.second }.take(5)
+            if (perGame.isNotEmpty()) {
+                Panel {
+                    Text("GAME PALING SERING", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+                    perGame.forEach { (pkg, sec) ->
+                        Row(Modifier.fillMaxWidth()) {
+                            Text(labels[pkg] ?: pkg, Modifier.weight(1f))
+                            Text(fmtDur(sec), color = Pal.accent, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        } else {
+            Hint("Basic: ${Plans.BASIC_HISTORY_ROWS} sesi terakhir. Riwayat lengkap & statistik per game di paket Pro.")
+            GhostButton("Buka riwayat lengkap", Modifier.fillMaxWidth()) { onUpsell(Feature.FULL_HISTORY) }
+        }
         SectionLabel("Sesi terakhir")
         if (list.isEmpty()) {
             Hint(
@@ -169,7 +188,7 @@ fun HistoryTab(store: Store, apps: List<AppItem>) {
                     "Pemantauan di Pengaturan. Sesi di bawah 1 menit tidak dicatat."
             )
         }
-        list.takeLast(15).reversed().forEach { s ->
+        list.takeLast(if (full) 30 else Plans.BASIC_HISTORY_ROWS).reversed().forEach { s ->
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(labels[s.pkg] ?: s.pkg, Modifier.weight(1f), fontWeight = FontWeight.Medium)
@@ -184,36 +203,6 @@ fun HistoryTab(store: Store, apps: List<AppItem>) {
         }
         if (list.isNotEmpty()) {
             GhostButton("Hapus riwayat", Modifier.fillMaxWidth()) { store.clearSessions(); list = emptyList() }
-        }
-    }
-}
-
-// ---------------------------------------------------------------- FITUR PRO
-@Composable
-fun ProLock(feature: String) {
-    val ctx = LocalContext.current
-    Column(
-        Modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier.size(56.dp).clip(CircleShape).background(Pal.accent.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center
-        ) { Text("PRO", color = Pal.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
-        Spacer(Modifier.height(18.dp))
-        Text("$feature khusus Pro", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Lisensi kamu saat ini Basic. Upgrade ke Pro untuk membuka Mode Gaming Otomatis, " +
-                "Performa Tetap, overlay FPS/telemetri, crosshair, dan profil per game.",
-            color = Pal.muted, fontSize = 13.sp, textAlign = TextAlign.Center
-        )
-        if (Config.contactReady()) {
-            Spacer(Modifier.height(20.dp))
-            PrimaryButton("Upgrade ke Pro", Modifier.fillMaxWidth()) {
-                Config.openContact(ctx, License.deviceId(ctx))
-            }
         }
     }
 }

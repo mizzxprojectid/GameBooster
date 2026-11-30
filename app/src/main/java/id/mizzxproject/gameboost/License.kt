@@ -10,7 +10,9 @@ import java.security.spec.X509EncodedKeySpec
 
 /**
  * Lisensi offline: key = base64url(payload) + "." + base64url(tanda tangan ECDSA P-256).
- * payload = "<ID-PERANGKAT>|<hari-kedaluwarsa>"  (0 = permanen).
+ * payload = "<ID-PERANGKAT>|<hari-kedaluwarsa>|<paket>"  (0 = permanen).
+ * paket: B = Basic, P = Pro, E = Experience, L = Lifetime (selalu permanen).
+ * Key lama tanpa kolom paket dianggap Pro. Basic gratis dan tidak butuh key.
  * Key hanya bisa dibuat pemilik (private key ada di keygen, tidak ikut di APK)
  * dan hanya berlaku di 1 HP karena terikat ID perangkat.
  */
@@ -18,7 +20,7 @@ object License {
     private const val PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpFOJGBrUtdQIEZNaEUxtSfwUayMPHGxFvpjWbiYEjliXeFzuH5Q2I6RtliMFotEg4EPG7XGmtXOKTDObQ+mtfA=="
 
     sealed class Result {
-        data class Ok(val expiryDay: Long, val pro: Boolean) : Result()
+        data class Ok(val expiryDay: Long, val tier: Tier) : Result()
         data class Fail(val reason: String) : Result()
     }
 
@@ -50,10 +52,16 @@ object License {
             if (f.size != 2 && f.size != 3) return Result.Fail("Key tidak valid.")
             if (f[0] != deviceId(ctx)) return Result.Fail("Key ini untuk perangkat lain.")
             val exp = f[1].toLongOrNull() ?: return Result.Fail("Key tidak valid.")
+            val tier = if (f.size == 2) Tier.PRO else when (f[2]) {
+                "B" -> Tier.BASIC
+                "P" -> Tier.PRO
+                "E" -> Tier.EXPERIENCE
+                "L" -> Tier.LIFETIME
+                else -> return Result.Fail("Key tidak valid.")
+            }
+            val expEff = if (tier == Tier.LIFETIME) 0L else exp
             val today = System.currentTimeMillis() / 86_400_000L
-            // key lama (2 kolom) dianggap Pro; key baru: kolom ke-3 "B" = Basic, "P" = Pro
-            val pro = f.size == 2 || f[2] != "B"
-            if (exp != 0L && today > exp) Result.Fail("Key sudah kedaluwarsa.") else Result.Ok(exp, pro)
+            if (expEff != 0L && today > expEff) Result.Fail("Key sudah kedaluwarsa.") else Result.Ok(expEff, tier)
         } catch (e: Exception) {
             Result.Fail("Key tidak valid.")
         }
@@ -72,9 +80,8 @@ object License {
         return r
     }
 
-    fun isValid(ctx: Context): Boolean = current(ctx) is Result.Ok
-
-    fun isPro(ctx: Context): Boolean = (current(ctx) as? Result.Ok)?.pro == true
+    /** Paket aktif. Tanpa key (atau key kedaluwarsa) = Basic gratis. */
+    fun tier(ctx: Context): Tier = (current(ctx) as? Result.Ok)?.tier ?: Tier.BASIC
 
     fun logout(ctx: Context) { prefs(ctx).edit().clear().apply() }
 

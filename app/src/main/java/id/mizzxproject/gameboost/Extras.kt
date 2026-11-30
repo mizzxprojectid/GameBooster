@@ -59,15 +59,21 @@ object Svc {
     fun syncOverlay(ctx: Context, s: Store) {
         val i = Intent(ctx, OverlayService::class.java)
         try {
-            if (License.isPro(ctx) && (s.ovStats || s.ovFps || s.crosshair)) ctx.startForegroundService(i)
+            val t = License.tier(ctx)
+            val any = (s.ovStats && t.has(Feature.OVERLAY_STATS)) ||
+                (s.ovFps && t.has(Feature.OVERLAY_FPS)) ||
+                (s.crosshair && t.has(Feature.CROSSHAIR))
+            if (any) ctx.startForegroundService(i)
             else ctx.stopService(i)
         } catch (e: Exception) { }
     }
 
-    /** Pemantau jalan jika peringatan/riwayat aktif (Basic) atau mode otomatis/tetap aktif (Pro). */
+    /** Pemantau jalan jika peringatan/riwayat aktif (Basic) atau mode otomatis/tetap aktif (sesuai paket). */
     fun watcherNeeded(ctx: Context, s: Store): Boolean {
-        val lic = License.current(ctx) as? License.Result.Ok ?: return false
-        return s.alertsOn || (lic.pro && (s.autoMode || s.fixedMode))
+        val t = License.tier(ctx)
+        return s.alertsOn ||
+            (s.autoMode && t.has(Feature.AUTO_MODE)) ||
+            (s.fixedMode && t.has(Feature.FIXED_MODE))
     }
 
     fun syncWatcher(ctx: Context, s: Store) {

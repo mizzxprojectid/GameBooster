@@ -97,7 +97,7 @@ fun TeleTab(t: TeleHistory) {
 
 // ---------------------------------------------------------------- DISPLAY
 @Composable
-fun DisplayTab() {
+fun DisplayTab(tier: Tier, onUpsell: (Feature) -> Unit) {
     val ctx = LocalContext.current
     var cur by remember { mutableIntStateOf(DisplayCtl.current(ctx)) }
     var status by remember { mutableStateOf("") }
@@ -111,10 +111,13 @@ fun DisplayTab() {
     ) {
         Text("Display", style = MaterialTheme.typography.headlineMedium)
         Text("Saat ini: $cur Hz", color = Pal.accent, fontWeight = FontWeight.Medium)
+        if (!tier.has(Feature.DISPLAY_HZ)) Hint("Mengubah refresh rate dari app: paket Pro. Basic bisa melihat info layar dan membuka pengaturan sistem.")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             rates.forEach { hz ->
                 PrimaryButton("$hz Hz", Modifier.widthIn(min = 84.dp)) {
-                    if (!Booster.canWriteSettings(ctx)) {
+                    if (!tier.has(Feature.DISPLAY_HZ)) {
+                        onUpsell(Feature.DISPLAY_HZ)
+                    } else if (!Booster.canWriteSettings(ctx)) {
                         try { ctx.startActivity(Booster.writeSettingsIntent(ctx)) } catch (e: Exception) {}
                         status = "Izinkan 'Ubah pengaturan sistem', lalu pilih lagi."
                     } else {
@@ -162,7 +165,7 @@ fun ChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-fun ConsoleTab(store: Store) {
+fun ConsoleTab(store: Store, tier: Tier, onUpsell: (Feature) -> Unit) {
     val ctx = LocalContext.current
     var auto by remember { mutableStateOf(store.autoMode) }
     var fixed by remember { mutableStateOf(store.fixedMode) }
@@ -191,7 +194,7 @@ fun ConsoleTab(store: Store) {
         Text("Konsol", style = MaterialTheme.typography.headlineMedium)
 
         SectionLabel("Mode otomatis")
-        ToggleRow("Mode Gaming Otomatis", auto) { on ->
+        GatedToggle("Mode Gaming Otomatis", Feature.AUTO_MODE, tier, auto, onUpsell) { on ->
             if (on && !Svc.hasUsageAccess(ctx)) {
                 open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                 status = "Izinkan Usage Access untuk app ini, lalu aktifkan lagi."
@@ -204,8 +207,8 @@ fun ConsoleTab(store: Store) {
                 "dan refresh rate dikunci tertinggi. Selesai otomatis saat keluar dari game.",
             style = MaterialTheme.typography.bodySmall, color = Pal.muted
         )
-        ToggleRow("Kunci Hz tertinggi saat gaming", autoRef) { autoRef = it; store.autoRefresh = it }
-        ToggleRow("Mode Performa Tetap", fixed) { on ->
+        GatedToggle("Kunci Hz tertinggi saat gaming", Feature.AUTO_MODE, tier, autoRef, onUpsell) { autoRef = it; store.autoRefresh = it }
+        GatedToggle("Mode Performa Tetap", Feature.FIXED_MODE, tier, fixed, onUpsell) { on ->
             fixed = on; store.fixedMode = on; Svc.syncWatcher(ctx, store)
         }
         Text(
@@ -216,12 +219,12 @@ fun ConsoleTab(store: Store) {
 
         HorizontalDivider()
         SectionLabel("Overlay")
-        ToggleRow("Overlay FPS (frame layar)", ovFps) { on ->
-            if (on && overlayMissing()) return@ToggleRow
+        GatedToggle("Overlay FPS (frame layar)", Feature.OVERLAY_FPS, tier, ovFps, onUpsell) { on ->
+            if (on && overlayMissing()) return@GatedToggle
             ovFps = on; store.ovFps = on; Svc.syncOverlay(ctx, store)
         }
-        ToggleRow("Overlay telemetri (RAM/suhu/CPU)", ovStats) { on ->
-            if (on && overlayMissing()) return@ToggleRow
+        GatedToggle("Overlay telemetri (RAM/suhu/CPU)", Feature.OVERLAY_STATS, tier, ovStats, onUpsell) { on ->
+            if (on && overlayMissing()) return@GatedToggle
             ovStats = on; store.ovStats = on; Svc.syncOverlay(ctx, store)
         }
         Text(
@@ -231,20 +234,22 @@ fun ConsoleTab(store: Store) {
 
         HorizontalDivider()
         SectionLabel("Crosshair")
-        ToggleRow("Tampilkan crosshair", cross) { on ->
-            if (on && overlayMissing()) return@ToggleRow
+        GatedToggle("Tampilkan crosshair", Feature.CROSSHAIR, tier, cross, onUpsell) { on ->
+            if (on && overlayMissing()) return@GatedToggle
             cross = on; store.crosshair = on; Svc.syncOverlay(ctx, store)
         }
-        Text("Gaya")
-        ChoiceRow(Crosshair.styles, style) { style = it; store.crossStyle = it; if (cross) Svc.syncOverlay(ctx, store) }
-        Text("Warna")
-        ChoiceRow(Crosshair.colorNames, color) { color = it; store.crossColor = it; if (cross) Svc.syncOverlay(ctx, store) }
-        Text("Ukuran: $size dp")
-        Slider(
-            colors = SliderDefaults.colors(thumbColor = Pal.accent, activeTrackColor = Pal.accent, inactiveTrackColor = Pal.surfaceHi),
-            value = size.toFloat(), onValueChange = { size = it.toInt() }, valueRange = 10f..100f,
-            onValueChangeFinished = { store.crossSize = size; if (cross) Svc.syncOverlay(ctx, store) }
-        )
+        if (tier.has(Feature.CROSSHAIR)) {
+            Text("Gaya")
+            ChoiceRow(Crosshair.styles, style) { style = it; store.crossStyle = it; if (cross) Svc.syncOverlay(ctx, store) }
+            Text("Warna")
+            ChoiceRow(Crosshair.colorNames, color) { color = it; store.crossColor = it; if (cross) Svc.syncOverlay(ctx, store) }
+            Text("Ukuran: $size dp")
+            Slider(
+                colors = SliderDefaults.colors(thumbColor = Pal.accent, activeTrackColor = Pal.accent, inactiveTrackColor = Pal.surfaceHi),
+                value = size.toFloat(), onValueChange = { size = it.toInt() }, valueRange = 10f..100f,
+                onValueChangeFinished = { store.crossSize = size; if (cross) Svc.syncOverlay(ctx, store) }
+            )
+        }
 
         if (status.isNotEmpty()) Text(status, color = Pal.accent, fontSize = 13.sp)
     }

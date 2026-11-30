@@ -11,12 +11,26 @@ object Config {
      */
     const val CONTACT_URL = "https://wa.me/62XXXXXXXXXX"
 
+    /** Harga tampil di layar Paket. Kosong = tampil "Hubungi untuk harga". Contoh: "Rp25.000 / bulan". */
+    const val PRICE_PRO = ""
+    const val PRICE_EXPERIENCE = ""
+    const val PRICE_LIFETIME = ""
+
+    fun price(t: Tier): String = when (t) {
+        Tier.BASIC -> "Gratis"
+        Tier.PRO -> PRICE_PRO
+        Tier.EXPERIENCE -> PRICE_EXPERIENCE
+        Tier.LIFETIME -> PRICE_LIFETIME
+    }.ifBlank { "Hubungi untuk harga" }
+
     fun contactReady() = !CONTACT_URL.contains("XXXX")
 
-    fun openContact(ctx: Context, deviceId: String) {
+    fun openContact(ctx: Context, deviceId: String, plan: String? = null) {
         val sep = if (CONTACT_URL.contains("?")) "&" else "?"
         val url = CONTACT_URL + sep + "text=" +
-            Uri.encode("Halo, saya mau beli key lisensi Performance Control. ID perangkat: $deviceId")
+            Uri.encode(
+                "Halo, saya mau beli paket ${plan ?: ""} Performance Control Edition. ID perangkat: $deviceId"
+            )
         try {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) { }

@@ -44,9 +44,6 @@ object Pal {
     }
 }
 
-/** Status lisensi untuk gating fitur Pro di UI. */
-object Access { @Volatile var pro = false }
-
 private val type = Typography(
     headlineMedium = Typography().headlineMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 26.sp),
     titleLarge = Typography().titleLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 20.sp),

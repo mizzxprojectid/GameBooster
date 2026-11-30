@@ -17,7 +17,7 @@ import androidx.core.app.ServiceCompat
 /**
  * Pemantau latar belakang:
  * - mencatat sesi game favorit (riwayat) dan memantau suhu/baterai (peringatan) -> Basic
- * - Mode Gaming Otomatis (profil per game) dan Performa Tetap -> Pro
+ * - Mode Gaming Otomatis dan profil per game -> Pro, Performa Tetap -> Experience
  */
 class GameWatcherService : Service() {
     private val handler = Handler(Looper.getMainLooper())
@@ -29,7 +29,8 @@ class GameWatcherService : Service() {
     private var lastTempAlert = 0L
     private var lastFullAlert = 0L
     private var lastLowAlert = 0L
-    private var pro = false
+    private var tier = Tier.BASIC
+    private var lastTierCheck = 0L
     private var crossAuto = false
     private var hzSet = false
 
@@ -60,12 +61,13 @@ class GameWatcherService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         store = Store(this)
-        pro = License.isPro(this)
+        tier = License.tier(this)
+        lastTierCheck = System.currentTimeMillis()
         if (!Svc.watcherNeeded(this, store)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (pro && store.fixedMode) {
+        if (tier.has(Feature.FIXED_MODE) && store.fixedMode) {
             if (wake == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pc:fixed").apply {
@@ -91,12 +93,17 @@ class GameWatcherService : Service() {
 
     private fun poll() {
         val now = System.currentTimeMillis()
+        if (now - lastTierCheck > 10 * 60_000L) {
+            lastTierCheck = now
+            val t = License.tier(this)
+            if (t != tier) { tier = t; if (!Svc.watcherNeeded(this, store)) { stopSelf(); return } }
+        }
         val fg = foreground(now)
         if (fg != null && fg != current) {
             current = fg
             onForegroundChanged(fg)
         }
-        if (pro && store.fixedMode && now - lastClean > 60_000) {
+        if (tier.has(Feature.FIXED_MODE) && store.fixedMode && now - lastClean > 60_000) {
             lastClean = now
             val keep = activeGame ?: current
             Thread { Booster.cleanBackground(this, keep) }.start()
@@ -131,8 +138,8 @@ class GameWatcherService : Service() {
         } else {
             endSession()
         }
-        // mode gaming otomatis (Pro)
-        if (pro && store.autoMode && pkg in store.autoGames) {
+        // mode gaming otomatis (Pro ke atas)
+        if (tier.has(Feature.AUTO_MODE) && store.autoMode && pkg in store.autoGames) {
             if (activeGame != pkg) enterGame(pkg)
         } else if (activeGame != null) {
             exitGame()
@@ -167,10 +174,11 @@ class GameWatcherService : Service() {
     // ---------------------------------------------------------- mode gaming
     private fun enterGame(pkg: String) {
         activeGame = pkg
-        val hz = store.gpInt(pkg, "hz", 0)
-        val dnd = store.gpBool(pkg, "dnd", true)
-        val clean = store.gpBool(pkg, "clean", true)
-        val cross = store.gpBool(pkg, "cross", false)
+        val prof = tier.has(Feature.GAME_PROFILE)
+        val hz = if (prof) store.gpInt(pkg, "hz", 0) else 0
+        val dnd = if (prof) store.gpBool(pkg, "dnd", true) else true
+        val clean = if (prof) store.gpBool(pkg, "clean", true) else true
+        val cross = prof && tier.has(Feature.CROSSHAIR) && store.gpBool(pkg, "cross", false)
         Thread {
             var n = 0
             if (clean) n = Booster.cleanBackground(this, pkg)
@@ -191,7 +199,7 @@ class GameWatcherService : Service() {
     private fun exitGame() {
         activeGame = null
         Booster.setDnd(this, false)
-        if (!(pro && store.fixedMode) && hzSet) { DisplayCtl.reset(this); hzSet = false }
+        if (!(tier.has(Feature.FIXED_MODE) && store.fixedMode) && hzSet) { DisplayCtl.reset(this); hzSet = false }
         if (crossAuto) {
             crossAuto = false
             store.crosshair = false
