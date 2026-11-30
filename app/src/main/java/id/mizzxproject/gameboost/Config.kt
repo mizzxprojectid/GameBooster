@@ -6,15 +6,15 @@ import android.net.Uri
 
 object Config {
     /**
-     * GANTI dengan link kontakmu, contoh WhatsApp: "https://wa.me/6281234567890".
+     * GANTI dengan link kontakmu, contoh WhatsApp: "https://wa.me/6282129386452".
      * Selama masih berisi XXXX, tombol "Hubungi" otomatis disembunyikan.
      */
-    const val CONTACT_URL = "https://wa.me/62XXXXXXXXXX"
+    const val CONTACT_URL = "https://wa.me/6282129386452"
 
     /** Harga tampil di layar Paket. Kosong = tampil "Hubungi untuk harga". Contoh: "Rp25.000 / bulan". */
-    const val PRICE_PRO = ""
-    const val PRICE_EXPERIENCE = ""
-    const val PRICE_LIFETIME = ""
+    const val PRICE_PRO = "25.000"
+    const val PRICE_EXPERIENCE = "50.000"
+    const val PRICE_LIFETIME = "80.000"
 
     fun price(t: Tier): String = when (t) {
         Tier.BASIC -> "Gratis"
