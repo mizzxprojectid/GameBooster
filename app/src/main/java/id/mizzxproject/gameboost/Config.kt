@@ -9,7 +9,7 @@ object Config {
      * GANTI dengan link kontakmu, contoh WhatsApp: "https://wa.me/6281234567890".
      * Selama masih berisi XXXX, tombol "Hubungi" otomatis disembunyikan.
      */
-    const val CONTACT_URL = "https://wa.me/62XXXXXXXXXX"
+    const val CONTACT_URL = "https://wa.me/6282129386452"
 
     /** Harga tampil di layar Paket. Kosong = tampil "Hubungi untuk harga". Contoh: "Rp25.000 / bulan". */
     const val PRICE_PRO = ""
