@@ -7,7 +7,10 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +21,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -32,10 +37,17 @@ class MainActivity : ComponentActivity() {
         val crash = getSharedPreferences("crash", MODE_PRIVATE)
         val trace = crash.getString("trace", null)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(Modifier.fillMaxSize()) {
-                    if (trace != null) CrashScreen(trace) { crash.edit().clear().apply(); recreate() }
-                    else App()
+            AppTheme {
+                Surface(Modifier.fillMaxSize(), color = Pal.bg) {
+                    var lic by remember { mutableStateOf(License.current(this@MainActivity)) }
+                    when {
+                        trace != null -> CrashScreen(trace) { crash.edit().clear().apply(); recreate() }
+                        lic is License.Result.Ok -> App(
+                            licenseText = License.expiryText((lic as License.Result.Ok).expiryDay),
+                            onLogout = { License.logout(this@MainActivity); lic = null }
+                        )
+                        else -> LoginScreen { lic = License.current(this@MainActivity) }
+                    }
                 }
             }
         }
@@ -56,7 +68,7 @@ fun CrashScreen(trace: String, onRetry: () -> Unit) {
 }
 
 @Composable
-fun App() {
+fun App(licenseText: String, onLogout: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store(ctx) }
     var tab by remember { mutableIntStateOf(0) }
@@ -71,11 +83,43 @@ fun App() {
     LaunchedEffect(Unit) { while (true) { tele.push(ctx); delay(1000) } }
     val titles = listOf("Beranda", "Telemetri", "Boost", "Display", "Konsol", "Game", "Aplikasi", "Info")
 
-    Scaffold(topBar = {
-        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-            titles.forEachIndexed { i, t ->
-                Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) })
+    Scaffold(containerColor = Pal.bg, topBar = {
+        Column(Modifier.background(Pal.bg).statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(Pal.accent))
+                Spacer(Modifier.width(10.dp))
+                Text("Performance Control", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                Spacer(Modifier.weight(1f))
+                Text("mizzxproject.id", color = Pal.muted, fontSize = 12.sp)
             }
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                titles.forEachIndexed { i, t ->
+                    val on = tab == i
+                    Column(
+                        Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = i }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            t, fontSize = 14.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (on) Pal.text else Pal.muted
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            Modifier.height(2.dp).width(18.dp).clip(RoundedCornerShape(2.dp))
+                                .background(if (on) Pal.accent else Pal.bg)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = Pal.line)
         }
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
@@ -95,7 +139,7 @@ fun App() {
                     autos = store.autoGames
                 })
                 6 -> AppsTab(apps)
-                else -> InfoTab(store)
+                else -> InfoTab(store, licenseText, onLogout)
             }
         }
     }
@@ -104,30 +148,34 @@ fun App() {
 @Composable
 fun Header() {
     Column {
-        Text("Performance Control", style = MaterialTheme.typography.headlineMedium)
-        Text("mizzxproject.id", style = MaterialTheme.typography.labelMedium)
+        Text("Ringkasan", style = MaterialTheme.typography.headlineMedium)
+        Text("Kondisi perangkat saat ini", color = Pal.muted, fontSize = 13.sp)
     }
 }
 
 @Composable
 fun StatCard(title: String, value: String, ratio: Float) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge)
-            Text(value)
-            LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title.uppercase(), style = MaterialTheme.typography.labelLarge, color = Pal.muted, modifier = Modifier.weight(1f))
+            Text(value, fontWeight = FontWeight.Medium)
         }
+        Spacer(Modifier.height(4.dp))
+        LinearProgressIndicator(
+            progress = { ratio.coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(4.dp)),
+            color = Pal.accent, trackColor = Pal.surfaceHi, gapSize = 0.dp, drawStopIndicator = {}
+        )
     }
 }
 
 @Composable
 fun InfoCard(title: String, lines: List<String>, warn: String? = null) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge)
-            lines.forEach { Text(it) }
-            if (warn != null) Text(warn, color = MaterialTheme.colorScheme.error)
-        }
+    Panel {
+        Text(title.uppercase(), style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+        Spacer(Modifier.height(2.dp))
+        lines.forEach { Text(it) }
+        if (warn != null) Text(warn, color = Pal.danger, fontSize = 13.sp)
     }
 }
 
@@ -135,7 +183,14 @@ fun InfoCard(title: String, lines: List<String>, warn: String? = null) {
 fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked, onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Pal.accent, checkedThumbColor = Pal.onAccent,
+                uncheckedTrackColor = Pal.surfaceHi, uncheckedThumbColor = Pal.muted,
+                uncheckedBorderColor = Pal.line
+            )
+        )
     }
 }
 
@@ -240,44 +295,40 @@ fun BoostTab(
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Profil Performa", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("Profil performa")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { profile("gaming") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Gaming") }
-            OutlinedButton(onClick = { profile("balanced") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Seimbang") }
-            OutlinedButton(onClick = { profile("saver") }, enabled = !busy, modifier = Modifier.weight(1f)) { Text("Hemat") }
+            PrimaryButton("Gaming", Modifier.weight(1f), enabled = !busy) { profile("gaming") }
+            GhostButton("Seimbang", Modifier.weight(1f), enabled = !busy) { profile("balanced") }
+            GhostButton("Hemat", Modifier.weight(1f), enabled = !busy) { profile("saver") }
         }
 
         HorizontalDivider()
-        Text("Boost Game", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("Boost game")
         ToggleRow("Bersihkan RAM", cleanRam) { cleanRam = it; store.cleanRam = it }
         ToggleRow("Mode Jangan Ganggu", dnd) { dnd = it; store.dnd = it }
 
-        if (favApps.isEmpty()) Text("Belum ada game. Tambahkan di tab Game.")
+        if (favApps.isEmpty()) Hint("Belum ada game. Tambahkan di tab Game.")
         favApps.forEach { app ->
             Row(
                 Modifier.fillMaxWidth().clickable { onSelect(app.pkg) },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                RadioButton(selected = selected == app.pkg, onClick = { onSelect(app.pkg) })
+                RadioButton(
+                    selected = selected == app.pkg, onClick = { onSelect(app.pkg) },
+                    colors = RadioButtonDefaults.colors(selectedColor = Pal.accent, unselectedColor = Pal.muted)
+                )
                 Text(app.label)
             }
         }
-        Button(
-            enabled = selected != null && !busy, modifier = Modifier.fillMaxWidth(),
-            onClick = { runBoost(true) }
-        ) { Text(if (busy) "Memproses..." else "Boost & Mainkan") }
-        OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = { runBoost(false) }) {
-            Text("Boost saja")
-        }
-        OutlinedButton(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = { Booster.setDnd(ctx, false); status = "Jangan Ganggu dimatikan." }
-        ) { Text("Matikan Jangan Ganggu") }
+        PrimaryButton(if (busy) "Memproses..." else "Boost & Mainkan", Modifier.fillMaxWidth(), enabled = selected != null && !busy) { runBoost(true) }
+        GhostButton("Boost saja", Modifier.fillMaxWidth(), enabled = !busy) { runBoost(false) }
+        GhostButton("Matikan Jangan Ganggu", Modifier.fillMaxWidth()) { Booster.setDnd(ctx, false); status = "Jangan Ganggu dimatikan." }
 
         HorizontalDivider()
-        Text("Alat", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("Alat")
         Text("Kecerahan layar: ${bright.toInt()}%")
         Slider(
+            colors = SliderDefaults.colors(thumbColor = Pal.accent, activeTrackColor = Pal.accent, inactiveTrackColor = Pal.surfaceHi),
             value = bright, onValueChange = { bright = it }, valueRange = 5f..100f,
             onValueChangeFinished = {
                 if (Booster.canWriteSettings(ctx)) Booster.setBrightness(ctx, bright.toInt())
@@ -287,26 +338,17 @@ fun BoostTab(
                 }
             }
         )
-        OutlinedButton(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                if (Booster.canWriteSettings(ctx)) { Booster.setAutoBrightness(ctx); status = "Kecerahan otomatis aktif." }
-                else safe { ctx.startActivity(Booster.writeSettingsIntent(ctx)) }
-            }
-        ) { Text("Kecerahan otomatis") }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { safe { ctx.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-            ) { Text("Hemat baterai", fontSize = 12.sp) }
-            OutlinedButton(
-                modifier = Modifier.weight(1f),
-                onClick = { safe { ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-            ) { Text("Penyimpanan", fontSize = 12.sp) }
+        GhostButton("Kecerahan otomatis", Modifier.fillMaxWidth()) {
+            if (Booster.canWriteSettings(ctx)) { Booster.setAutoBrightness(ctx); status = "Kecerahan otomatis aktif." }
+            else safe { ctx.startActivity(Booster.writeSettingsIntent(ctx)) }
         }
 
-        if (status.isNotEmpty()) Text(status)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GhostButton("Hemat baterai", Modifier.weight(1f)) { safe { ctx.startActivity(Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+            GhostButton("Penyimpanan", Modifier.weight(1f)) { safe { ctx.startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+        }
+
+        if (status.isNotEmpty()) Text(status, color = Pal.accent, fontSize = 13.sp)
     }
 }
 
@@ -318,22 +360,19 @@ fun GameTab(
 ) {
     var q by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Pilih game kamu", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Centang untuk favorit. Aktifkan 'Auto' agar mode gaming otomatis jalan saat game dibuka.",
-            style = MaterialTheme.typography.bodySmall
-        )
-        OutlinedTextField(
-            value = q, onValueChange = { q = it }, singleLine = true,
-            label = { Text("Cari aplikasi") }, modifier = Modifier.fillMaxWidth()
-        )
+        Text("Game", style = MaterialTheme.typography.headlineMedium)
+        Hint("Centang untuk favorit. Aktifkan 'Auto' agar mode gaming otomatis jalan saat game dibuka.")
+        SearchField(q) { q = it }
         LazyColumn {
             items(apps.filter { it.label.contains(q, ignoreCase = true) }, key = { it.pkg }) { a ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = a.pkg in favs, onCheckedChange = { onToggle(a.pkg) })
+                    Checkbox(
+                        checked = a.pkg in favs, onCheckedChange = { onToggle(a.pkg) },
+                        colors = CheckboxDefaults.colors(checkedColor = Pal.accent, checkmarkColor = Pal.onAccent, uncheckedColor = Pal.muted)
+                    )
                     Text(a.label, Modifier.weight(1f))
                     if (a.pkg in favs) {
-                        Text("Auto", fontSize = 12.sp)
+                        Text("Auto", fontSize = 12.sp, color = Pal.muted)
                         Spacer(Modifier.width(4.dp))
                         Switch(checked = a.pkg in autos, onCheckedChange = { onAuto(a.pkg) })
                     }
@@ -350,17 +389,14 @@ fun AppsTab(apps: List<AppItem>) {
     var q by remember { mutableStateOf("") }
     var msg by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Manajer Aplikasi", style = MaterialTheme.typography.titleLarge)
-        OutlinedTextField(
-            value = q, onValueChange = { q = it }, singleLine = true,
-            label = { Text("Cari aplikasi") }, modifier = Modifier.fillMaxWidth()
-        )
-        if (msg.isNotEmpty()) Text(msg, style = MaterialTheme.typography.bodySmall)
+        Text("Aplikasi", style = MaterialTheme.typography.headlineMedium)
+        SearchField(q) { q = it }
+        if (msg.isNotEmpty()) Hint(msg)
         LazyColumn {
             items(apps.filter { it.label.contains(q, ignoreCase = true) }, key = { it.pkg }) { a ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(a.label, Modifier.weight(1f))
-                    TextButton(onClick = { Booster.killApp(ctx, a.pkg); msg = "${a.label} dihentikan." }) { Text("Hentikan") }
+                    TextButton(onClick = { Booster.killApp(ctx, a.pkg); msg = "${a.label} dihentikan." }) { Text("Hentikan", color = Pal.danger) }
                     TextButton(onClick = {
                         try {
                             ctx.startActivity(
@@ -368,7 +404,7 @@ fun AppsTab(apps: List<AppItem>) {
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             )
                         } catch (e: Exception) { msg = "Tidak bisa membuka info aplikasi." }
-                    }) { Text("Info") }
+                    }) { Text("Info", color = Pal.accent) }
                 }
             }
         }
@@ -377,24 +413,61 @@ fun AppsTab(apps: List<AppItem>) {
 
 // ---------------------------------------------------------------- INFO
 @Composable
-fun InfoTab(store: Store) {
+fun SearchField(value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange, singleLine = true,
+        placeholder = { Text("Cari aplikasi", color = Pal.muted) },
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Pal.accent, unfocusedBorderColor = Pal.line, cursorColor = Pal.accent,
+            focusedContainerColor = Pal.surface, unfocusedContainerColor = Pal.surface
+        )
+    )
+}
+
+@Composable
+fun InfoTab(store: Store, licenseText: String, onLogout: () -> Unit) {
+    val ctx = LocalContext.current
+    var confirm by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Statistik", style = MaterialTheme.typography.titleLarge)
-        Text("Total boost: ${store.boostCount}")
-        Text("Aplikasi dihentikan: ${store.totalKilled}")
-        Text("RAM dibebaskan (boost terakhir): ${store.lastFreed} MB")
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Text("Tentang", style = MaterialTheme.typography.titleLarge)
-        Text("mizzxproject.id Performance Control v3.0")
-        Text("Developer: mizzxproject.id")
-        Text(
-            "Catatan: Android membatasi aplikasi pihak ketiga. Aplikasi ini tidak bisa mengubah " +
-                "kecepatan CPU/GPU atau mengukur FPS game lain tanpa akses root. Fitur yang tersedia " +
-                "bekerja lewat pembersihan proses, Jangan Ganggu, kecerahan, dan monitor sistem.",
-            style = MaterialTheme.typography.bodySmall
-        )
+        Text("Info", style = MaterialTheme.typography.headlineMedium)
+        Panel {
+            Text("LISENSI", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Pal.accent))
+                Spacer(Modifier.width(8.dp))
+                Text("Aktif · $licenseText", fontWeight = FontWeight.Medium)
+            }
+            Hint("ID perangkat: ${License.deviceId(ctx)}")
+        }
+        Panel {
+            Text("STATISTIK", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+            Text("Total boost: ${store.boostCount}")
+            Text("Aplikasi dihentikan: ${store.totalKilled}")
+            Text("RAM dibebaskan (boost terakhir): ${store.lastFreed} MB")
+        }
+        Panel {
+            Text("TENTANG", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+            Text("mizzxproject.id Performance Control v3.1")
+            Text("Developer: mizzxproject.id")
+            Hint(
+                "Catatan: Android membatasi aplikasi pihak ketiga. Aplikasi ini tidak bisa mengubah " +
+                    "kecepatan CPU/GPU atau mengukur FPS game lain tanpa akses root. Fitur yang tersedia " +
+                    "bekerja lewat pembersihan proses, Jangan Ganggu, kecerahan, dan monitor sistem."
+            )
+        }
+        GhostButton("Keluar (hapus lisensi dari HP ini)", Modifier.fillMaxWidth()) { confirm = true }
     }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        containerColor = Pal.surface,
+        title = { Text("Keluar?") },
+        text = { Text("Key akan dihapus dari HP ini. Kamu perlu memasukkan key lagi untuk masuk.") },
+        confirmButton = { TextButton(onClick = { confirm = false; onLogout() }) { Text("Keluar", color = Pal.danger) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Batal", color = Pal.muted) } }
+    )
 }

@@ -6,17 +6,21 @@ import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------- TELEMETRI
@@ -47,18 +51,15 @@ class TeleHistory {
 @Composable
 fun Spark(title: String, data: List<Float>, unit: String, color: Color) {
     val cur = data.lastOrNull()
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "$title: " + (cur?.let { "%.1f".format(it) } ?: "-") + " $unit",
-                style = MaterialTheme.typography.labelLarge
-            )
-            if (data.size > 1) {
-                Text(
-                    "min %.1f · rata-rata %.1f · maks %.1f".format(data.min(), data.average(), data.max()),
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+    Panel {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title.uppercase(), style = MaterialTheme.typography.labelLarge, color = Pal.muted, modifier = Modifier.weight(1f))
+            Text((cur?.let { "%.1f".format(it) } ?: "-") + " $unit", fontWeight = FontWeight.Medium)
+        }
+        if (data.size > 1) {
+            Hint("min %.1f · rata-rata %.1f · maks %.1f".format(data.min(), data.average(), data.max()))
+        }
+        run {
             Canvas(Modifier.fillMaxWidth().height(60.dp)) {
                 if (data.size > 1) {
                     val lo = data.min()
@@ -83,8 +84,8 @@ fun TeleTab(t: TeleHistory) {
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Telemetri Real-time", style = MaterialTheme.typography.titleLarge)
-        Text("Grafik 90 detik terakhir, diperbarui tiap 1 detik.", style = MaterialTheme.typography.bodySmall)
+        Text("Telemetri", style = MaterialTheme.typography.headlineMedium)
+        Hint("Grafik 90 detik terakhir, diperbarui tiap 1 detik.")
         Spark("RAM terpakai", t.ram, "%", Color(0xFF4FC3F7))
         Spark("Suhu baterai", t.temp, "°C", Color(0xFFFF7043))
         Spark("Arus baterai", t.cur, "mA", Color(0xFFFFEE58))
@@ -108,11 +109,11 @@ fun DisplayTab() {
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Pengatur Refresh Rate", style = MaterialTheme.typography.titleLarge)
-        Text("Saat ini: $cur Hz", style = MaterialTheme.typography.titleMedium)
+        Text("Display", style = MaterialTheme.typography.headlineMedium)
+        Text("Saat ini: $cur Hz", color = Pal.accent, fontWeight = FontWeight.Medium)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             rates.forEach { hz ->
-                Button(onClick = {
+                PrimaryButton("$hz Hz", Modifier.widthIn(min = 84.dp)) {
                     if (!Booster.canWriteSettings(ctx)) {
                         try { ctx.startActivity(Booster.writeSettingsIntent(ctx)) } catch (e: Exception) {}
                         status = "Izinkan 'Ubah pengaturan sistem', lalu pilih lagi."
@@ -120,24 +121,21 @@ fun DisplayTab() {
                         status = if (DisplayCtl.set(ctx, hz)) "Diminta $hz Hz. Perubahan bisa butuh beberapa detik."
                         else "Gagal. HP ini tidak mengizinkan perubahan lewat cara ini."
                     }
-                }) { Text("$hz Hz") }
+                }
             }
-            OutlinedButton(onClick = { DisplayCtl.reset(ctx); status = "Dikembalikan ke otomatis." }) { Text("Auto") }
+            GhostButton("Auto", Modifier.widthIn(min = 84.dp)) { DisplayCtl.reset(ctx); status = "Dikembalikan ke otomatis." }
         }
-        if (status.isNotEmpty()) Text(status)
+        if (status.isNotEmpty()) Text(status, color = Pal.accent, fontSize = 13.sp)
         InfoCard("Mode layar yang didukung", modes)
-        OutlinedButton(
-            modifier = Modifier.fillMaxWidth(),
-            onClick = {
-                try {
-                    ctx.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                } catch (e: Exception) {}
-            }
-        ) { Text("Buka pengaturan layar sistem") }
+        GhostButton("Buka pengaturan layar sistem", Modifier.fillMaxWidth()) {
+            try {
+                ctx.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {}
+        }
         Text(
             "Catatan: pada sebagian HP (Samsung, Xiaomi, Oppo, dll.) sistem bisa mengabaikan perubahan ini. " +
                 "Kalau begitu, gunakan tombol pengaturan layar sistem di atas.",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall, color = Pal.muted
         )
     }
 }
@@ -147,7 +145,18 @@ fun DisplayTab() {
 fun ChoiceRow(options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEachIndexed { i, o ->
-            FilterChip(selected = selected == i, onClick = { onSelect(i) }, label = { Text(o) })
+            FilterChip(
+                selected = selected == i, onClick = { onSelect(i) }, label = { Text(o) },
+                shape = RoundedCornerShape(10.dp),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = Pal.accent, selectedLabelColor = Pal.onAccent,
+                    containerColor = Pal.surface, labelColor = Pal.muted
+                ),
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = true, selected = selected == i,
+                    borderColor = Pal.line, selectedBorderColor = Pal.accent
+                )
+            )
         }
     }
 }
@@ -179,9 +188,9 @@ fun ConsoleTab(store: Store) {
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Engineering Console", style = MaterialTheme.typography.titleLarge)
+        Text("Konsol", style = MaterialTheme.typography.headlineMedium)
 
-        Text("Mode Otomatis", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("Mode otomatis")
         ToggleRow("Mode Gaming Otomatis", auto) { on ->
             if (on && !Svc.hasUsageAccess(ctx)) {
                 open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -193,7 +202,7 @@ fun ConsoleTab(store: Store) {
         Text(
             "Saat game bertanda Auto (tab Game) dibuka: RAM dibersihkan, Jangan Ganggu aktif, " +
                 "dan refresh rate dikunci tertinggi. Selesai otomatis saat keluar dari game.",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall, color = Pal.muted
         )
         ToggleRow("Kunci Hz tertinggi saat gaming", autoRef) { autoRef = it; store.autoRefresh = it }
         ToggleRow("Mode Performa Tetap", fixed) { on ->
@@ -202,11 +211,11 @@ fun ConsoleTab(store: Store) {
         Text(
             "Menjaga HP tetap aktif (wake lock), mengunci refresh rate tertinggi, dan membersihkan " +
                 "proses latar belakang tiap 60 detik. Menguras baterai lebih cepat.",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall, color = Pal.muted
         )
 
         HorizontalDivider()
-        Text("Overlay", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("Overlay")
         ToggleRow("Overlay FPS (frame layar)", ovFps) { on ->
             if (on && overlayMissing()) return@ToggleRow
             ovFps = on; store.ovFps = on; Svc.syncOverlay(ctx, store)
@@ -217,11 +226,11 @@ fun ConsoleTab(store: Store) {
         }
         Text(
             "FPS yang tampil adalah laju frame layar, bukan FPS render internal game.",
-            style = MaterialTheme.typography.bodySmall
+            style = MaterialTheme.typography.bodySmall, color = Pal.muted
         )
 
         HorizontalDivider()
-        Text("Crosshair", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("Crosshair")
         ToggleRow("Tampilkan crosshair", cross) { on ->
             if (on && overlayMissing()) return@ToggleRow
             cross = on; store.crosshair = on; Svc.syncOverlay(ctx, store)
@@ -232,10 +241,11 @@ fun ConsoleTab(store: Store) {
         ChoiceRow(Crosshair.colorNames, color) { color = it; store.crossColor = it; if (cross) Svc.syncOverlay(ctx, store) }
         Text("Ukuran: $size dp")
         Slider(
+            colors = SliderDefaults.colors(thumbColor = Pal.accent, activeTrackColor = Pal.accent, inactiveTrackColor = Pal.surfaceHi),
             value = size.toFloat(), onValueChange = { size = it.toInt() }, valueRange = 10f..100f,
             onValueChangeFinished = { store.crossSize = size; if (cross) Svc.syncOverlay(ctx, store) }
         )
 
-        if (status.isNotEmpty()) Text(status)
+        if (status.isNotEmpty()) Text(status, color = Pal.accent, fontSize = 13.sp)
     }
 }
