@@ -37,6 +37,7 @@ object Plans {
             listOf(
                 "Beranda, skor performa, dan info perangkat",
                 "Telemetri live (RAM, suhu, arus)",
+                "Game Space: Boost & Mainkan untuk $BASIC_MAX_GAMES game",
                 "Boost 1 ketuk: tombol, Quick Settings, dan widget",
                 "Profil Gaming / Seimbang / Hemat",
                 "Bersihkan RAM, Jangan Ganggu, kecerahan",

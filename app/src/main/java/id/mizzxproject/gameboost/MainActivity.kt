@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,83 +104,77 @@ fun App(lic: License.Result?, onLicenseChanged: () -> Unit, onLogout: () -> Unit
     LaunchedEffect(Unit) { while (true) { tele.push(ctx); delay(1000) } }
     var wizard by remember { mutableStateOf(!store.onboarded) }
     LaunchedEffect(Unit) { Svc.syncWatcher(ctx, store) }
-    val titles = listOf("Beranda", "Telemetri", "Boost", "Display", "Konsol", "Game", "Aplikasi", "Riwayat", "Paket", "Pengaturan")
-    val plansTab = 8
+    val plansTab = Dest.PLANS
 
     if (wizard) {
         OnboardingScreen { store.onboarded = true; wizard = false }
         return
     }
 
-    Scaffold(containerColor = Pal.bg, topBar = {
-        Column(Modifier.background(Pal.bg).statusBarsPadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(Pal.accent))
-                Spacer(Modifier.width(10.dp))
-                Text("Performance Control", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                Spacer(Modifier.weight(1f))
-                Text(
-                    tier.label.uppercase(), color = Pal.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickable { tab = plansTab }
-                )
-            }
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                titles.forEachIndexed { i, t ->
-                    val on = tab == i
-                    Column(
-                        Modifier.clip(RoundedCornerShape(10.dp)).clickable { tab = i }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            t, fontSize = 14.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (on) Pal.text else Pal.muted
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Box(
-                            Modifier.height(2.dp).width(18.dp).clip(RoundedCornerShape(2.dp))
-                                .background(if (on) Pal.accent else Pal.bg)
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(color = Pal.line)
+    BackHandler(enabled = tab != Dest.HOME) { tab = Dest.back(tab) }
+
+    val onToggleGame: (String) -> Unit = { pkg ->
+        if (pkg !in favs && !tier.has(Feature.UNLIMITED_GAMES) && favs.size >= Plans.BASIC_MAX_GAMES) {
+            upsell = Feature.UNLIMITED_GAMES
+        } else {
+            store.toggleGame(pkg)
+            favs = store.games
+            autos = store.autoGames
+            if (pkg !in favs && selected == pkg) selected = null
         }
-    }) { pad ->
+    }
+    val onAutoGame: (String) -> Unit = { pkg ->
+        if (pkg !in autos && !tier.has(Feature.AUTO_MODE)) upsell = Feature.AUTO_MODE
+        else {
+            store.toggleAuto(pkg)
+            autos = store.autoGames
+        }
+    }
+
+    Scaffold(
+        containerColor = Pal.bg,
+        topBar = {
+            Column(Modifier.background(Pal.bg).statusBarsPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(Pal.accent))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Performance Control", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        tier.label.uppercase(), color = Pal.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.clickable { tab = plansTab }
+                    )
+                }
+                HorizontalDivider(color = Pal.line)
+            }
+        },
+        bottomBar = { BottomBar(tab) { tab = it } }
+    ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                0 -> DashTab(store)
-                1 -> TeleTab(tele)
-                2 -> BoostTab(store, apps, favs, selected) { selected = it }
-                3 -> DisplayTab(tier) { upsell = it }
-                4 -> ConsoleTab(store, tier) { upsell = it }
-                5 -> GameTab(store, apps, favs, autos, tier, onUpsell = { upsell = it }, onToggle = { pkg ->
-                    if (pkg !in favs && !tier.has(Feature.UNLIMITED_GAMES) && favs.size >= Plans.BASIC_MAX_GAMES) {
-                        upsell = Feature.UNLIMITED_GAMES
-                    } else {
-                        store.toggleGame(pkg)
-                        favs = store.games
-                        autos = store.autoGames
-                        if (pkg !in favs && selected == pkg) selected = null
+                Dest.HOME -> DashTab(store)
+                Dest.TELE -> TeleTab(tele)
+                Dest.BOOST -> BoostTab(store, apps, favs, selected) { selected = it }
+                Dest.DISPLAY -> DisplayTab(tier) { upsell = it }
+                Dest.CONSOLE -> ConsoleTab(store, tier) { upsell = it }
+                Dest.GAME_PICKER -> Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f)) {
+                        GameTab(store, apps, favs, autos, tier, onUpsell = { upsell = it }, onToggle = onToggleGame, onAuto = onAutoGame)
                     }
-                }, onAuto = { pkg ->
-                    if (pkg !in autos && !tier.has(Feature.AUTO_MODE)) upsell = Feature.AUTO_MODE
-                    else {
-                        store.toggleAuto(pkg)
-                        autos = store.autoGames
-                    }
-                })
-                6 -> AppsTab(apps)
-                7 -> HistoryTab(store, apps, tier) { upsell = it }
-                8 -> PlansTab(tier, okLic, (lic as? License.Result.Fail)?.reason, onLicenseChanged)
-                else -> InfoTab(store, okLic, tier, { wizard = true }, { tab = plansTab }, { upsell = it }, onLogout)
+                    PrimaryButton("Selesai", Modifier.fillMaxWidth().padding(16.dp)) { tab = Dest.GAME_SPACE }
+                }
+                Dest.APPS -> AppsTab(apps)
+                Dest.HISTORY -> HistoryTab(store, apps, tier) { upsell = it }
+                Dest.PLANS -> PlansTab(tier, okLic, (lic as? License.Result.Fail)?.reason, onLicenseChanged)
+                Dest.SETTINGS -> InfoTab(store, okLic, tier, { wizard = true }, { tab = plansTab }, { upsell = it }, onLogout)
+                Dest.GAME_SPACE -> GameSpaceTab(
+                    store, apps, favs, autos, tier, onUpsell = { upsell = it },
+                    onAuto = onAutoGame, onManage = { tab = Dest.GAME_PICKER }
+                )
+                else -> MenuTab(tier) { tab = it }
             }
         }
     }
@@ -362,7 +357,7 @@ fun BoostTab(
         ToggleRow("Bersihkan RAM", cleanRam) { cleanRam = it; store.cleanRam = it }
         ToggleRow("Mode Jangan Ganggu", dnd) { dnd = it; store.dnd = it }
 
-        if (favApps.isEmpty()) Hint("Belum ada game. Tambahkan di tab Game.")
+        if (favApps.isEmpty()) Hint("Belum ada game. Tambahkan di Game Space.")
         favApps.forEach { app ->
             Row(
                 Modifier.fillMaxWidth().clickable { onSelect(app.pkg) },
@@ -555,7 +550,7 @@ fun InfoTab(
         }
         Panel {
             Text("TENTANG", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
-            Text("mizzxproject.id Performance Control Edition v3.3")
+            Text("mizzxproject.id Performance Control Edition v3.4")
             Text("Developer: mizzxproject.id")
             Hint(
                 "Tips: tambahkan tombol Boost di panel Quick Settings (edit panel, cari 'Boost') " +

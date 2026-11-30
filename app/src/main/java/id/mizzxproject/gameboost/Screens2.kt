@@ -203,7 +203,7 @@ fun ConsoleTab(store: Store, tier: Tier, onUpsell: (Feature) -> Unit) {
             }
         }
         Text(
-            "Saat game bertanda Auto (tab Game) dibuka: RAM dibersihkan, Jangan Ganggu aktif, " +
+            "Saat game bertanda Auto (Game Space) dibuka: RAM dibersihkan, Jangan Ganggu aktif, " +
                 "dan refresh rate dikunci tertinggi. Selesai otomatis saat keluar dari game.",
             style = MaterialTheme.typography.bodySmall, color = Pal.muted
         )

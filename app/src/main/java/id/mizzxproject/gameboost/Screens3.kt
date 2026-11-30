@@ -184,7 +184,7 @@ fun HistoryTab(store: Store, apps: List<AppItem>, tier: Tier, onUpsell: (Feature
         SectionLabel("Sesi terakhir")
         if (list.isEmpty()) {
             Hint(
-                "Belum ada sesi. Tandai game di tab Game, izinkan Usage Access, dan aktifkan " +
+                "Belum ada sesi. Tandai game di Game Space, izinkan Usage Access, dan aktifkan " +
                     "Pemantauan di Pengaturan. Sesi di bawah 1 menit tidak dicatat."
             )
         }
