@@ -2,6 +2,8 @@ package id.mizzxproject.gameboost
 
 import android.content.Context
 
+data class Session(val pkg: String, val start: Long, val durSec: Int, val avgTemp: Float, val battUsed: Int)
+
 class Store(ctx: Context) {
     private val p = ctx.getSharedPreferences("gb", Context.MODE_PRIVATE)
 
@@ -38,6 +40,39 @@ class Store(ctx: Context) {
     var crossStyle: Int get() = int("crossStyle", 0); set(v) = setInt("crossStyle", v)
     var crossSize: Int get() = int("crossSize", 36); set(v) = setInt("crossSize", v)
     var crossColor: Int get() = int("crossColor", 1); set(v) = setInt("crossColor", v)
+
+    // tampilan
+    var onboarded: Boolean get() = bool("onboarded"); set(v) = setBool("onboarded", v)
+    var accentIdx: Int get() = int("accentIdx", 0); set(v) = setInt("accentIdx", v)
+    var amoled: Boolean get() = bool("amoled"); set(v) = setBool("amoled", v)
+
+    // pemantauan & peringatan
+    var alertsOn: Boolean get() = bool("alertsOn", true); set(v) = setBool("alertsOn", v)
+    var alertTemp: Int get() = int("alertTemp", 42); set(v) = setInt("alertTemp", v)
+
+    // profil per game (hz: 0 = default)
+    fun gpInt(pkg: String, k: String, d: Int) = p.getInt("gp_${pkg}_$k", d)
+    fun setGpInt(pkg: String, k: String, v: Int) { p.edit().putInt("gp_${pkg}_$k", v).apply() }
+    fun gpBool(pkg: String, k: String, d: Boolean) = p.getBoolean("gp_${pkg}_$k", d)
+    fun setGpBool(pkg: String, k: String, v: Boolean) { p.edit().putBoolean("gp_${pkg}_$k", v).apply() }
+
+    // riwayat sesi game
+    fun sessions(): List<Session> = (p.getString("sessions", "") ?: "").lines().mapNotNull { l ->
+        val f = l.split("|")
+        if (f.size != 5) null else try {
+            Session(f[0], f[1].toLong(), f[2].toInt(), f[3].toFloat(), f[4].toInt())
+        } catch (e: Exception) { null }
+    }
+
+    fun addSession(s: Session) {
+        val all = (sessions() + s).takeLast(200)
+        p.edit().putString(
+            "sessions",
+            all.joinToString("\n") { "${it.pkg}|${it.start}|${it.durSec}|${it.avgTemp}|${it.battUsed}" }
+        ).apply()
+    }
+
+    fun clearSessions() { p.edit().remove("sessions").apply() }
 
     val boostCount: Int get() = p.getInt("count", 0)
     val totalKilled: Int get() = p.getInt("killed", 0)

@@ -118,7 +118,11 @@ fun LoginScreen(onSuccess: () -> Unit) {
             PrimaryButton("Masuk", Modifier.fillMaxWidth(), enabled = key.isNotBlank()) { submit() }
         }
 
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(32.dp))
+        if (Config.contactReady()) {
+            GhostButton("Beli / minta key", Modifier.fillMaxWidth()) { Config.openContact(ctx, deviceId) }
+            Spacer(Modifier.height(16.dp))
+        }
         Text(
             "Belum punya key? Hubungi mizzxproject.id",
             color = Pal.muted, fontSize = 12.sp, textAlign = TextAlign.Center

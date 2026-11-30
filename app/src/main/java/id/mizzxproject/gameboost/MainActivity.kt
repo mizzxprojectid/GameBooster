@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,16 +38,27 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val crash = getSharedPreferences("crash", MODE_PRIVATE)
         val trace = crash.getString("trace", null)
+        val st0 = Store(this)
+        Pal.apply(st0.accentIdx, st0.amoled)
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize(), color = Pal.bg) {
                     var lic by remember { mutableStateOf(License.current(this@MainActivity)) }
+                    val l = lic
                     when {
                         trace != null -> CrashScreen(trace) { crash.edit().clear().apply(); recreate() }
-                        lic is License.Result.Ok -> App(
-                            licenseText = License.expiryText((lic as License.Result.Ok).expiryDay),
-                            onLogout = { License.logout(this@MainActivity); lic = null }
-                        )
+                        l is License.Result.Ok -> {
+                            Access.pro = l.pro
+                            App(
+                                lic = l,
+                                onLogout = {
+                                    License.logout(this@MainActivity)
+                                    Svc.syncWatcher(this@MainActivity, st0)
+                                    Svc.syncOverlay(this@MainActivity, st0)
+                                    lic = null
+                                }
+                            )
+                        }
                         else -> LoginScreen { lic = License.current(this@MainActivity) }
                     }
                 }
@@ -68,7 +81,7 @@ fun CrashScreen(trace: String, onRetry: () -> Unit) {
 }
 
 @Composable
-fun App(licenseText: String, onLogout: () -> Unit) {
+fun App(lic: License.Result.Ok, onLogout: () -> Unit) {
     val ctx = LocalContext.current
     val store = remember { Store(ctx) }
     var tab by remember { mutableIntStateOf(0) }
@@ -81,7 +94,14 @@ fun App(licenseText: String, onLogout: () -> Unit) {
     val tele = remember { TeleHistory() }
     var autos by remember { mutableStateOf(store.autoGames) }
     LaunchedEffect(Unit) { while (true) { tele.push(ctx); delay(1000) } }
-    val titles = listOf("Beranda", "Telemetri", "Boost", "Display", "Konsol", "Game", "Aplikasi", "Info")
+    var wizard by remember { mutableStateOf(!store.onboarded) }
+    LaunchedEffect(Unit) { Svc.syncWatcher(ctx, store) }
+    val titles = listOf("Beranda", "Telemetri", "Boost", "Display", "Konsol", "Game", "Aplikasi", "Riwayat", "Pengaturan")
+
+    if (wizard) {
+        OnboardingScreen { store.onboarded = true; wizard = false }
+        return
+    }
 
     Scaffold(containerColor = Pal.bg, topBar = {
         Column(Modifier.background(Pal.bg).statusBarsPadding()) {
@@ -124,12 +144,12 @@ fun App(licenseText: String, onLogout: () -> Unit) {
     }) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                0 -> DashTab()
+                0 -> DashTab(store)
                 1 -> TeleTab(tele)
                 2 -> BoostTab(store, apps, favs, selected) { selected = it }
                 3 -> DisplayTab()
-                4 -> ConsoleTab(store)
-                5 -> GameTab(apps, favs, autos, onToggle = { pkg ->
+                4 -> if (Access.pro) ConsoleTab(store) else ProLock("Konsol")
+                5 -> GameTab(store, apps, favs, autos, onToggle = { pkg ->
                     store.toggleGame(pkg)
                     favs = store.games
                     autos = store.autoGames
@@ -139,7 +159,8 @@ fun App(licenseText: String, onLogout: () -> Unit) {
                     autos = store.autoGames
                 })
                 6 -> AppsTab(apps)
-                else -> InfoTab(store, licenseText, onLogout)
+                7 -> HistoryTab(store, apps)
+                else -> InfoTab(store, lic, { wizard = true }, onLogout)
             }
         }
     }
@@ -196,10 +217,13 @@ fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
 
 // ---------------------------------------------------------------- BERANDA
 @Composable
-fun DashTab() {
+fun DashTab(store: Store) {
     val ctx = LocalContext.current
     var st by remember { mutableStateOf(Booster.stats(ctx)) }
     var freqs by remember { mutableStateOf(Booster.cpuFreqsMhz()) }
+    var boosting by remember { mutableStateOf(false) }
+    var boostMsg by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         while (true) { st = Booster.stats(ctx); freqs = Booster.cpuFreqsMhz(); delay(2000) }
     }
@@ -208,6 +232,15 @@ fun DashTab() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Header()
+        ScoreCard(Perf.score(st), boosting, boostMsg) {
+            scope.launch {
+                boosting = true
+                val r = withContext(Dispatchers.Default) { Perf.quickBoost(ctx, store) }
+                boostMsg = "${r.first} aplikasi dihentikan · RAM bebas ${r.second} MB"
+                st = Booster.stats(ctx)
+                boosting = false
+            }
+        }
         InfoCard("Perangkat", listOf(
             "${Build.MANUFACTURER} ${Build.MODEL}",
             "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
@@ -355,13 +388,15 @@ fun BoostTab(
 // ---------------------------------------------------------------- GAME
 @Composable
 fun GameTab(
-    apps: List<AppItem>, favs: Set<String>, autos: Set<String>,
+    store: Store, apps: List<AppItem>, favs: Set<String>, autos: Set<String>,
     onToggle: (String) -> Unit, onAuto: (String) -> Unit
 ) {
     var q by remember { mutableStateOf("") }
+    var profileFor by remember { mutableStateOf<AppItem?>(null) }
+    var locked by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Game", style = MaterialTheme.typography.headlineMedium)
-        Hint("Centang untuk favorit. Aktifkan 'Auto' agar mode gaming otomatis jalan saat game dibuka.")
+        Hint("Centang untuk favorit (dicatat di Riwayat). Aktifkan 'Auto' agar mode gaming otomatis jalan saat game dibuka. Ketuk 'Profil' untuk pengaturan per game.")
         SearchField(q) { q = it }
         LazyColumn {
             items(apps.filter { it.label.contains(q, ignoreCase = true) }, key = { it.pkg }) { a ->
@@ -372,14 +407,25 @@ fun GameTab(
                     )
                     Text(a.label, Modifier.weight(1f))
                     if (a.pkg in favs) {
+                        TextButton(onClick = { if (Access.pro) profileFor = a else locked = true }) {
+                            Text("Profil", color = Pal.accent, fontSize = 12.sp)
+                        }
                         Text("Auto", fontSize = 12.sp, color = Pal.muted)
                         Spacer(Modifier.width(4.dp))
-                        Switch(checked = a.pkg in autos, onCheckedChange = { onAuto(a.pkg) })
+                        Switch(checked = a.pkg in autos, onCheckedChange = { onAuto(a.pkg) }, colors = accentSwitchColors())
                     }
                 }
             }
         }
     }
+    profileFor?.let { ProfileDialog(it, store) { profileFor = null } }
+    if (locked) AlertDialog(
+        onDismissRequest = { locked = false },
+        containerColor = Pal.surface,
+        title = { Text("Fitur Pro") },
+        text = { Text("Profil per game khusus lisensi Pro.") },
+        confirmButton = { TextButton(onClick = { locked = false }) { Text("OK", color = Pal.accent) } }
+    )
 }
 
 // ---------------------------------------------------------------- APLIKASI
@@ -427,23 +473,59 @@ fun SearchField(value: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-fun InfoTab(store: Store, licenseText: String, onLogout: () -> Unit) {
+fun InfoTab(store: Store, lic: License.Result.Ok, onOpenWizard: () -> Unit, onLogout: () -> Unit) {
     val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
+    var accent by remember { mutableIntStateOf(store.accentIdx) }
+    var amoled by remember { mutableStateOf(store.amoled) }
+    var alerts by remember { mutableStateOf(store.alertsOn) }
+    val temps = listOf(40, 42, 45)
+    var tempIdx by remember { mutableIntStateOf(temps.indexOf(store.alertTemp).coerceAtLeast(0)) }
+
     Column(
         Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Info", style = MaterialTheme.typography.headlineMedium)
+        Text("Pengaturan", style = MaterialTheme.typography.headlineMedium)
+
         Panel {
             Text("LISENSI", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Pal.accent))
                 Spacer(Modifier.width(8.dp))
-                Text("Aktif · $licenseText", fontWeight = FontWeight.Medium)
+                Text(
+                    "Aktif · ${if (lic.pro) "Pro" else "Basic"} · ${License.expiryText(lic.expiryDay)}",
+                    fontWeight = FontWeight.Medium
+                )
             }
             Hint("ID perangkat: ${License.deviceId(ctx)}")
+            if (!lic.pro && Config.contactReady()) {
+                GhostButton("Upgrade ke Pro", Modifier.fillMaxWidth()) { Config.openContact(ctx, License.deviceId(ctx)) }
+            }
         }
+
+        Panel {
+            Text("TAMPILAN", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+            Spacer(Modifier.height(4.dp))
+            AccentPicker(accent) { accent = it; store.accentIdx = it; Pal.apply(it, amoled) }
+            Spacer(Modifier.height(6.dp))
+            ToggleRow("Mode AMOLED (hitam pekat)", amoled) {
+                amoled = it; store.amoled = it; Pal.apply(accent, it)
+            }
+        }
+
+        Panel {
+            Text("PEMANTAUAN", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
+            ToggleRow("Pantau game & peringatan", alerts) {
+                alerts = it; store.alertsOn = it; Svc.syncWatcher(ctx, store)
+            }
+            Hint("Mencatat riwayat game favorit dan mengirim notifikasi saat HP panas, baterai penuh, atau baterai rendah.")
+            Text("Peringatan suhu mulai dari")
+            ChoiceRow(temps.map { "$it°C" }, tempIdx) { tempIdx = it; store.alertTemp = temps[it] }
+            Spacer(Modifier.height(4.dp))
+            GhostButton("Atur izin", Modifier.fillMaxWidth()) { onOpenWizard() }
+        }
+
         Panel {
             Text("STATISTIK", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
             Text("Total boost: ${store.boostCount}")
@@ -452,10 +534,12 @@ fun InfoTab(store: Store, licenseText: String, onLogout: () -> Unit) {
         }
         Panel {
             Text("TENTANG", style = MaterialTheme.typography.labelLarge, color = Pal.muted)
-            Text("mizzxproject.id Performance Control v3.1")
+            Text("mizzxproject.id Performance Control v3.2")
             Text("Developer: mizzxproject.id")
             Hint(
-                "Catatan: Android membatasi aplikasi pihak ketiga. Aplikasi ini tidak bisa mengubah " +
+                "Tips: tambahkan tombol Boost di panel Quick Settings (edit panel, cari 'Boost') " +
+                    "atau widget 'Boost 1 ketuk' di layar utama.\n\n" +
+                    "Catatan: Android membatasi aplikasi pihak ketiga. Aplikasi ini tidak bisa mengubah " +
                     "kecepatan CPU/GPU atau mengukur FPS game lain tanpa akses root. Fitur yang tersedia " +
                     "bekerja lewat pembersihan proses, Jangan Ganggu, kecerahan, dan monitor sistem."
             )

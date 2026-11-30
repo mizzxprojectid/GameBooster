@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -58,15 +59,39 @@ object Svc {
     fun syncOverlay(ctx: Context, s: Store) {
         val i = Intent(ctx, OverlayService::class.java)
         try {
-            if (s.ovStats || s.ovFps || s.crosshair) ctx.startForegroundService(i) else ctx.stopService(i)
+            if (License.isPro(ctx) && (s.ovStats || s.ovFps || s.crosshair)) ctx.startForegroundService(i)
+            else ctx.stopService(i)
         } catch (e: Exception) { }
+    }
+
+    /** Pemantau jalan jika peringatan/riwayat aktif (Basic) atau mode otomatis/tetap aktif (Pro). */
+    fun watcherNeeded(ctx: Context, s: Store): Boolean {
+        val lic = License.current(ctx) as? License.Result.Ok ?: return false
+        return s.alertsOn || (lic.pro && (s.autoMode || s.fixedMode))
     }
 
     fun syncWatcher(ctx: Context, s: Store) {
         val i = Intent(ctx, GameWatcherService::class.java)
         try {
-            if (s.autoMode || s.fixedMode) ctx.startForegroundService(i) else ctx.stopService(i)
+            if (watcherNeeded(ctx, s)) ctx.startForegroundService(i) else ctx.stopService(i)
         } catch (e: Exception) { }
+    }
+
+    fun alert(ctx: Context, id: Int, title: String, text: String) {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel("pc_alert", "Peringatan", NotificationManager.IMPORTANCE_HIGH)
+        )
+        val pi = PendingIntent.getActivity(
+            ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+        )
+        nm.notify(
+            id,
+            Notification.Builder(ctx, "pc_alert")
+                .setContentTitle(title).setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentIntent(pi).setAutoCancel(true).build()
+        )
     }
 
     @Suppress("DEPRECATION")

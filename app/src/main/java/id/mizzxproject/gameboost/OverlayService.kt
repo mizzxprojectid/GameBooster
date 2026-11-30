@@ -51,7 +51,7 @@ class OverlayService : Service() {
         val s = Store(this)
         statsOn = s.ovStats
         fpsOn = s.ovFps
-        if (!Settings.canDrawOverlays(this) || !(statsOn || fpsOn || s.crosshair)) {
+        if (!License.isPro(this) || !Settings.canDrawOverlays(this) || !(statsOn || fpsOn || s.crosshair)) {
             stopSelf()
             return START_NOT_STICKY
         }

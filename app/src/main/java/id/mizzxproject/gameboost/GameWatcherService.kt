@@ -10,16 +10,37 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.Settings
 import android.widget.Toast
 import androidx.core.app.ServiceCompat
 
-/** Mendeteksi game yang dibuka (Usage Access) -> Mode Gaming Otomatis; juga Mode Performa Tetap. */
+/**
+ * Pemantau latar belakang:
+ * - mencatat sesi game favorit (riwayat) dan memantau suhu/baterai (peringatan) -> Basic
+ * - Mode Gaming Otomatis (profil per game) dan Performa Tetap -> Pro
+ */
 class GameWatcherService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var wake: PowerManager.WakeLock? = null
     private var current: String? = null
     private var activeGame: String? = null
     private var lastClean = 0L
+    private var lastAlertCheck = 0L
+    private var lastTempAlert = 0L
+    private var lastFullAlert = 0L
+    private var lastLowAlert = 0L
+    private var pro = false
+    private var crossAuto = false
+    private var hzSet = false
+
+    // sesi game
+    private var sessPkg: String? = null
+    private var sessStart = 0L
+    private var sessBatt = 0
+    private var tempSum = 0f
+    private var tempN = 0
+    private var lastSample = 0L
+
     private lateinit var store: Store
 
     private val loop = object : Runnable {
@@ -32,18 +53,19 @@ class GameWatcherService : Service() {
         super.onCreate()
         store = Store(this)
         ServiceCompat.startForeground(
-            this, 2, Svc.notification(this, "Mode gaming otomatis / performa tetap aktif"),
+            this, 2, Svc.notification(this, "Pemantauan aktif"),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
         )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         store = Store(this)
-        if (!store.autoMode && !store.fixedMode) {
+        pro = License.isPro(this)
+        if (!Svc.watcherNeeded(this, store)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (store.fixedMode) {
+        if (pro && store.fixedMode) {
             if (wake == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pc:fixed").apply {
@@ -74,10 +96,18 @@ class GameWatcherService : Service() {
             current = fg
             onForegroundChanged(fg)
         }
-        if (store.fixedMode && now - lastClean > 60_000) {
+        if (pro && store.fixedMode && now - lastClean > 60_000) {
             lastClean = now
             val keep = activeGame ?: current
             Thread { Booster.cleanBackground(this, keep) }.start()
+        }
+        if (sessPkg != null && now - lastSample > 15_000) {
+            lastSample = now
+            sampleTemp()
+        }
+        if (store.alertsOn && now - lastAlertCheck > 20_000) {
+            lastAlertCheck = now
+            checkAlerts(now)
         }
     }
 
@@ -95,19 +125,65 @@ class GameWatcherService : Service() {
 
     private fun onForegroundChanged(pkg: String) {
         if (pkg == packageName || pkg.contains("systemui")) return
-        if (store.autoMode && pkg in store.autoGames) {
+        // riwayat: semua game favorit
+        if (pkg in store.games) {
+            if (sessPkg != pkg) { endSession(); startSession(pkg) }
+        } else {
+            endSession()
+        }
+        // mode gaming otomatis (Pro)
+        if (pro && store.autoMode && pkg in store.autoGames) {
             if (activeGame != pkg) enterGame(pkg)
         } else if (activeGame != null) {
             exitGame()
         }
     }
 
+    // ---------------------------------------------------------- sesi
+    private fun startSession(pkg: String) {
+        sessPkg = pkg
+        sessStart = System.currentTimeMillis()
+        sessBatt = Booster.stats(this).battPct
+        tempSum = 0f
+        tempN = 0
+        lastSample = 0L
+    }
+
+    private fun sampleTemp() {
+        tempSum += Booster.stats(this).tempC
+        tempN++
+    }
+
+    private fun endSession() {
+        val pkg = sessPkg ?: return
+        sessPkg = null
+        val dur = ((System.currentTimeMillis() - sessStart) / 1000).toInt()
+        if (dur < 60) return
+        val avg = if (tempN > 0) tempSum / tempN else 0f
+        val used = (sessBatt - Booster.stats(this).battPct).coerceAtLeast(0)
+        store.addSession(Session(pkg, sessStart, dur, avg, used))
+    }
+
+    // ---------------------------------------------------------- mode gaming
     private fun enterGame(pkg: String) {
         activeGame = pkg
+        val hz = store.gpInt(pkg, "hz", 0)
+        val dnd = store.gpBool(pkg, "dnd", true)
+        val clean = store.gpBool(pkg, "clean", true)
+        val cross = store.gpBool(pkg, "cross", false)
         Thread {
-            val n = Booster.cleanBackground(this, pkg)
-            Booster.setDnd(this, true)
-            if (store.autoRefresh) DisplayCtl.lockMax(this)
+            var n = 0
+            if (clean) n = Booster.cleanBackground(this, pkg)
+            if (dnd) Booster.setDnd(this, true)
+            if (hz > 0) { DisplayCtl.set(this, hz); hzSet = true }
+            else if (store.autoRefresh) { DisplayCtl.lockMax(this); hzSet = true }
+            handler.post {
+                if (cross && !store.crosshair && Settings.canDrawOverlays(this)) {
+                    store.crosshair = true
+                    crossAuto = true
+                    Svc.syncOverlay(this, store)
+                }
+            }
             toast("Mode gaming otomatis aktif ($n aplikasi dihentikan)")
         }.start()
     }
@@ -115,12 +191,35 @@ class GameWatcherService : Service() {
     private fun exitGame() {
         activeGame = null
         Booster.setDnd(this, false)
-        if (!store.fixedMode && store.autoRefresh) DisplayCtl.reset(this)
+        if (!(pro && store.fixedMode) && hzSet) { DisplayCtl.reset(this); hzSet = false }
+        if (crossAuto) {
+            crossAuto = false
+            store.crosshair = false
+            Svc.syncOverlay(this, store)
+        }
         toast("Mode gaming otomatis selesai")
+    }
+
+    // ---------------------------------------------------------- peringatan
+    private fun checkAlerts(now: Long) {
+        val s = Booster.stats(this)
+        if (s.tempC >= store.alertTemp && now - lastTempAlert > 5 * 60_000L) {
+            lastTempAlert = now
+            Svc.alert(this, 10, "Suhu tinggi", "Baterai ${s.tempC}°C. Istirahatkan HP sebentar.")
+        }
+        if (s.charging && s.battPct >= 100 && now - lastFullAlert > 30 * 60_000L) {
+            lastFullAlert = now
+            Svc.alert(this, 11, "Baterai penuh", "Cabut charger untuk menjaga kesehatan baterai.")
+        }
+        if (!s.charging && s.battPct <= 15 && now - lastLowAlert > 30 * 60_000L) {
+            lastLowAlert = now
+            Svc.alert(this, 12, "Baterai rendah", "Sisa ${s.battPct}%. Colok charger atau aktifkan profil Hemat.")
+        }
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(loop)
+        endSession()
         releaseWake()
         super.onDestroy()
     }
