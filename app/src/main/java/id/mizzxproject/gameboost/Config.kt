@@ -12,9 +12,9 @@ object Config {
     const val CONTACT_URL = "https://wa.me/6282129386452"
 
     /** Harga tampil di layar Paket. Kosong = tampil "Hubungi untuk harga". Contoh: "Rp25.000 / bulan". */
-    const val PRICE_PRO = ""
-    const val PRICE_EXPERIENCE = ""
-    const val PRICE_LIFETIME = ""
+    const val PRICE_PRO = "25.000"
+    const val PRICE_EXPERIENCE = "50.000"
+    const val PRICE_LIFETIME = "80.000"
 
     fun price(t: Tier): String = when (t) {
         Tier.BASIC -> "Gratis"
